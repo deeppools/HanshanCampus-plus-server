@@ -1,0 +1,9 @@
+.env
+.env.local
+.env.*.local
+data/
+uploads/
+node_modules/
+*.log
+*.pid
+.DS_Store

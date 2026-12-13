@@ -1,0 +1,42 @@
+# HanshanCampus+ 社区服务端 · systemd 服务样例
+# 放置路径：/etc/systemd/system/hanshan-server.service
+# 启用命令：
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now hanshan-server
+# 状态 / 日志：
+#   systemctl status hanshan-server
+#   journalctl -u hanshan-server -f
+# 说明：路径按部署手册（server/docs/deploy.md）第 2 步安装的 Node 为 /usr/bin/node；
+#       若用 nvm 等用户级安装，请把 ExecStart 换成 which node 的实际路径。
+
+[Unit]
+Description=HanshanCampus+ community server (Node.js)
+After=network.target
+
+[Service]
+Type=simple
+# 专用系统用户（创建命令见部署手册第 5 步；不要用 root 跑服务）
+User=hanshan
+Group=hanshan
+# 代码部署目录（含 src/ node_modules/ .env data/ uploads/ backups/）
+WorkingDirectory=/opt/hanshan-server
+# 敏感配置集中在 .env（JWT_SECRET 等）；文件权限应设为 600，属主 hanshan
+EnvironmentFile=/opt/hanshan-server/.env
+# 生产模式：缺 JWT_SECRET 会拒绝启动（见 config.js / 部署手册）
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=3
+# 日志走 journald（journalctl -u hanshan-server）
+StandardOutput=journal
+StandardError=journal
+
+# 基础加固（按需增减）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+# 数据、上传、备份目录需要写权限，单独放开：
+ReadWritePaths=/opt/hanshan-server/data /opt/hanshan-server/uploads /opt/hanshan-server/backups
+
+[Install]
+WantedBy=multi-user.target

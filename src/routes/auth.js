@@ -6,6 +6,7 @@ const db = require('../db/index');
 const config = require('../config');
 const { ok, ApiError } = require('../middleware/resp');
 const { auth } = require('../middleware/auth');
+const { loginLimiter, registerLimiter, recordLoginFailure, clearLoginFailures } = require('../middleware/rate-limit');
 
 const router = express.Router();
 
@@ -22,19 +23,24 @@ function publicUser(u) {
 }
 
 // POST /api/auth/register {student_no,password,nickname}
-router.post('/register', (req, res, next) => {
+// 注册校验放宽（20261213 注册入口完善）：学号 8–12 位数字、密码 8–32 位、昵称去首尾空白后非空且 ≤20 字。
+// 业务码：1001 参数错误（message 区分）/ 2001 学号已存在 / 2004 注册限流（按 IP，所有到达请求均计数）
+router.post('/register', registerLimiter, (req, res, next) => {
   try {
     const { student_no, password, nickname } = req.body || {};
-    if (!student_no || !password || !nickname) throw new ApiError(1001);
-    if (!/^\d{8}$/.test(String(student_no))) throw new ApiError(1001, '学号须为8位数字');
-    if (String(nickname).trim().length > 30) throw new ApiError(1001, '昵称不能超过30个字符');
+    if (!student_no || !password || nickname == null) throw new ApiError(1001);
+    if (!/^\d{8,12}$/.test(String(student_no))) throw new ApiError(1001, '学号须为 8–12 位数字');
+    if (String(password).length < 8 || String(password).length > 32) throw new ApiError(1001, '密码长度须为 8–32 位');
+    const nick = String(nickname).trim();
+    if (!nick) throw new ApiError(1001, '昵称不能为空');
+    if (nick.length > 20) throw new ApiError(1001, '昵称不能超过 20 个字符');
     if (db.prepare('SELECT id FROM users WHERE student_no = ?').get(String(student_no))) {
       throw new ApiError(2001);
     }
     const hash = bcrypt.hashSync(String(password), SALT_ROUNDS);
     const info = db
       .prepare('INSERT INTO users (student_no, nickname, password_hash) VALUES (?, ?, ?)')
-      .run(String(student_no), String(nickname), hash);
+      .run(String(student_no), nick, hash);
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
     ok(res, { token: signToken(user), user: publicUser(user) });
   } catch (err) {
@@ -43,14 +49,19 @@ router.post('/register', (req, res, next) => {
 });
 
 // POST /api/auth/login {student_no,password}
-router.post('/login', (req, res, next) => {
+// 限流（20261213 上线准备）：入口先查按学号 / 按 IP 的失败计数，达阈值一律拒绝（2003，先于凭证校验）；
+// 只计「密码错误」事件（2002），登录成功清零该学号计数；阈值与窗口见 src/middleware/rate-limit.js
+router.post('/login', loginLimiter, (req, res, next) => {
   try {
     const { student_no, password } = req.body || {};
     if (!student_no || !password) throw new ApiError(1001);
     const user = db.prepare('SELECT * FROM users WHERE student_no = ?').get(String(student_no));
-    if (!user || !bcrypt.compareSync(String(password), user.password_hash)) {
+    const valid = user && bcrypt.compareSync(String(password), user.password_hash);
+    if (!valid) {
+      recordLoginFailure(String(student_no), req.ip);
       throw new ApiError(2002);
     }
+    clearLoginFailures(String(student_no));
     ok(res, { token: signToken(user), user: publicUser(user) });
   } catch (err) {
     next(err);

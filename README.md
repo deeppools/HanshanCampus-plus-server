@@ -1,35 +1,78 @@
 # HanshanCampus+ 服务端
 
-韩山Campus+ 的服务端，基于 Express 与 better-sqlite3（SQLite），提供认证、帖子、评论、拼车、跑腿、交易、评价、分区、推荐、上传等接口。
+校园社区服务端：Express + SQLite（better-sqlite3 / node:sqlite 自动回退），统一响应信封（HTTP 恒 200，业务码区分），JWT 鉴权，图片上传，进程内登录/注册限流与每日在线备份。
 
 ## 目录结构
 
 ```
-src/
-  index.js          入口
-  config.js         配置（读取 .env）
-  middleware/       鉴权（auth）、统一响应（resp）
-  routes/           业务路由：auth、posts、comments、likes、topics、carpool、errand、trade、reviews、zones、recommend、uploads
-  db/               schema.sql、建库（init.js）、迁移（migrate.js）、种子数据（seed.js）、连接（index.js）
-  utils/            points、sanitize
-docs/               部署文档
-start.sh            启动脚本
-stop.sh             停止脚本
+server/
+├─ src/
+│  ├─ index.js            # 入口：中间件、路由挂载、trust proxy、备份循环
+│  ├─ config.js           # 配置（环境变量；生产缺 JWT_SECRET 拒绝启动）
+│  ├─ backup.js           # 每日在线备份（完整性校验 + 保留份数）
+│  ├─ db/                 # 连接封装 / schema / 迁移 / 种子
+│  ├─ middleware/         # auth（JWT）、rate-limit（登录/注册限流）、resp（统一信封）
+│  ├─ routes/             # auth / zones / posts / comments / likes / topics /
+│  │                      # carpool / errand / trade / uploads / reviews / recommend
+│  └─ utils/
+├─ test/                  # Node 自带 test runner；全部用临时库 + 随机端口
+├─ deploy/                # 部署样例：systemd / Nginx+HTTPS / WSL 自启
+├─ docs/deploy.md         # 上线部署手册（配置表、步骤清单、日常运维）
+└─ .env.example           # 配置模板（占位值）
 ```
 
-## 从零启动
+## 快速开始
 
-1. 复制 `.env.example` 为 `.env`，填写 `JWT_SECRET`（缺失时进程启动即退出，可用 `openssl rand -hex 32` 生成）
-2. `npm ci`
-3. `npm run db:init`（按 schema.sql 建表）
-4. `npm run db:seed`（灌入地点字典）
-5. `./start.sh` 启动，`./stop.sh` 停止
+```bash
+cd server
+cp .env.example .env       # 填 JWT_SECRET（openssl rand -hex 32）
+npm ci
+npm run db:init            # 建表（幂等）
+npm start                  # 默认 3000；先建库再启动
+```
 
-开发与部署环境为 Node 24。WSL 环境下的部署细节见 `docs/wsl-服务端部署.md`。
+健康检查：`curl http://127.0.0.1:3000/api/zones` → HTTP 200 且信封 `code` 为 0。
 
-## 不在仓库里的内容
+## 脚本
 
-- `.env`：含密钥，请按 `.env.example` 自行生成
-- `data/`：SQLite 数据库，运行时自动生成
-- `uploads/`：用户上传的图片，运行时生成
-- `node_modules/`：依赖，用 `npm ci` 安装
+| 命令 | 说明 |
+| --- | --- |
+| `npm start` | 启动服务（读 `.env` / 环境变量） |
+| `npm run dev` | 开发模式（--watch 自动重启） |
+| `npm run db:init` | 建表（schema.sql，幂等） |
+| `npm run db:seed` | 种子数据 |
+| `npm test` | 一次跑全部服务端测试 |
+| `npm run test:auth` | 注册/登录字段校验回归 |
+| `npm run test:rate-limit` | 登录/注册限流 |
+| `npm run test:backup` | 每日备份模块 |
+
+> 测试纪律：所有测试用临时目录里的临时库（`DB_PATH`/`JWT_SECRET`/`PORT` 环境变量注入，随机端口），不触碰 `data/hanshan.db`；不要以默认配置在 `server/` 目录起服调试数据——那会读写开发库。
+
+## 配置
+
+全部环境变量（含限流与备份的默认值、是否必填、建议值）见 `docs/deploy.md` 第 4 步配置表；模板见 `.env.example`（仅占位值）。
+
+关键行为：
+
+- **缺 `JWT_SECRET` 直接拒绝启动**（任何模式一致，无 fallback；按提示在 `.env` 里配置一个随机长字符串，如 `openssl rand -hex 32` 生成）。
+- **trust proxy 默认不信任**：`req.ip` 取套接字地址，不读 `X-Forwarded-For`（限流不可被伪造头绕过）。置于 Nginx 后按手册设 `TRUST_PROXY=1`。
+- **每日备份默认开启**：24 小时一次，目录 `backups/`，保留 14 份，自动完整性校验；`BACKUP_ENABLED=0` 关闭。上传图片不在数据库内，备份方法见手册 10.4。
+
+## 部署
+
+上线（公网服务器 + 域名 + HTTPS）照手册一步步做：[`docs/deploy.md`](docs/deploy.md)。样例文件在 `deploy/`（systemd 服务、Nginx 反代、WSL 登录自启）。
+
+## 业务码速查
+
+| 码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 1001 | 参数错误 |
+| 2001 | 学号已存在 |
+| 2002 | 账号或密码错误 |
+| 2003 | 登录尝试次数过多（限流） |
+| 2004 | 注册过于频繁（限流） |
+| 3001 / 3002 | 未登录或 token 无效 / token 已过期 |
+| 4001 | 无权操作 |
+| 5000 | 服务器错误 |
+| 5601 | 备注含违规表述 |

@@ -42,6 +42,23 @@ try {
     },
     exec: (sql) => bdb.exec(sql),
     transaction: makeTransaction((sql) => bdb.exec(sql)),
+    // 在线备份（不直接拷文件）：better-sqlite3 内置 backup()，返回 promise（WAL 下安全快照）
+    backup: (dest) => bdb.backup(dest),
+    // 完整性校验：只读打开目标文件跑 PRAGMA integrity_check，返回 {ok, detail}（异常按不通过计，不外抛）
+    integrityCheck: (file) => {
+      let ro;
+      try {
+        ro = new BetterSqlite3(file, { readonly: true });
+        const rows = ro.pragma('integrity_check');
+        const detail = rows && rows[0] && rows[0].integrity_check ? String(rows[0].integrity_check) : 'empty';
+        return { ok: detail === 'ok', detail };
+      } catch (e) {
+        return { ok: false, detail: e.message };
+      } finally {
+        try { if (ro) ro.close(); } catch (e) { /* 关闭失败忽略 */ }
+      }
+    },
+    close: () => bdb.close(),
     _driver: 'better-sqlite3',
   };
 } catch (e) {
@@ -60,6 +77,24 @@ try {
     },
     exec: (sql) => ndb.exec(sql),
     transaction: makeTransaction((sql) => ndb.exec(sql)),
+    // 在线备份（不直接拷文件）：node:sqlite 无 backup()，用 SQLite 内置的 VACUUM INTO——
+    // 同为在线一致性快照（WAL 下安全），备份产物是全新独立文件，绝非文件复制
+    backup: (dest) => ndb.exec(`VACUUM INTO '${String(dest).replace(/'/g, "''")}'`),
+    // 完整性校验：只读打开目标文件跑 PRAGMA integrity_check，返回 {ok, detail}（异常按不通过计，不外抛）
+    integrityCheck: (file) => {
+      let ro;
+      try {
+        ro = new DatabaseSync(file, { readOnly: true });
+        const rows = ro.prepare('PRAGMA integrity_check').all();
+        const detail = rows && rows[0] && rows[0].integrity_check ? String(rows[0].integrity_check) : 'empty';
+        return { ok: detail === 'ok', detail };
+      } catch (e) {
+        return { ok: false, detail: e.message };
+      } finally {
+        try { if (ro) ro.close(); } catch (e) { /* 关闭失败忽略 */ }
+      }
+    },
+    close: () => ndb.close(),
     _driver: 'node:sqlite',
   };
 }

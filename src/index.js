@@ -8,6 +8,9 @@ const { fail } = require('./middleware/resp');
 const { UPLOAD_DIR } = require('./routes/uploads');
 
 const app = express();
+// trust proxy：默认不信任代理头（req.ip 取套接字地址，限流不可被伪造 X-Forwarded-For 绕过）；
+// 服务置于 Nginx 等反代之后时按部署手册设置 TRUST_PROXY（server/docs/deploy.md）
+app.set('trust proxy', config.trustProxy);
 app.use(cors());
 app.use(express.json());
 
@@ -44,6 +47,9 @@ app.use((err, _req, res, _next) => {
   console.error('[5000]', err);
   return fail(res, 5000);
 });
+
+// 每日在线备份（进程内定时；同一时刻一个备份，失败只记日志不影响服务；可用 BACKUP_ENABLED 关闭）
+require('./backup').startBackupLoop();
 
 app.listen(config.port, () => {
   console.log(`[HanshanCampus+] server listening on http://localhost:${config.port}`);

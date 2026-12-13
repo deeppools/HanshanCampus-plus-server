@@ -3,6 +3,7 @@
 .env.*.local
 data/
 uploads/
+backups/
 node_modules/
 *.log
 *.pid

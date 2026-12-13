@@ -90,6 +90,34 @@ router.get('/', optionalAuth, (req, res, next) => {
   }
 });
 
+// GET /api/posts/mine query{cursor, limit=10} 我的帖子（必须登录）
+// 返回当前登录用户自己发的未删帖，id 降序（最新在前）；字段与公开列表完全一致
+// （withOwner 出口，本接口 is_owner 恒为 true；author_id 仍绝不输出）
+// 独立接口而非给公开列表加作者筛选参数：公开接口若能按作者列举，等于把匿名帖的真实作者对出去
+// 游标约定同公开列表 sort=new：cursor = 上一页最后一条帖子的 id，向前翻页；非法 cursor → 1001
+// 注册顺序必须在 GET /:id 之前，否则 /mine 会被 /:id 吞掉
+router.get('/mine', auth, (req, res, next) => {
+  try {
+    const { cursor } = req.query;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    let sql = POST_SELECT + ' AND p.author_id = ?';
+    const params = [req.user.uid];
+    if (cursor !== undefined) {
+      if (!Number.isInteger(Number(cursor))) throw new ApiError(1001);
+      sql += ' AND p.id < ?';
+      params.push(Number(cursor));
+    }
+    sql += ' ORDER BY p.id DESC LIMIT ?';
+    params.push(limit + 1);
+    const rows = db.prepare(sql).all(...params);
+    const hasMore = rows.length > limit;
+    const items = rows.slice(0, limit).map((r) => withOwner(req, r));
+    ok(res, { items, next_cursor: hasMore ? String(items[items.length - 1].id) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/posts/:id → 脱敏后的 post；详情被打开即浏览量原子 +1（UPDATE RETURNING 直取新值，不防刷）
 router.get('/:id', optionalAuth, (req, res, next) => {
   try {

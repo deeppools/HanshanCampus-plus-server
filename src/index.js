@@ -35,6 +35,8 @@ app.use('/api/uploads', require('./routes/uploads').router);
 app.use('/api', require('./routes/reviews'));
 // S4 轻量个性推荐：GET /api/recommend（登录态；规则加权=点赞分区+3/发帖分区+2/交易品类+2，无状态计算）
 app.use('/api/recommend', require('./routes/recommend'));
+// v1.0.32 热更清单兜底源：GET /api/update-manifest 只读下发磁盘文件（无文件/坏 JSON → 5001）
+app.use('/api/update-manifest', require('./routes/update-manifest'));
 
 // 404 兜底（业务码 1001）
 app.use((_req, res) => fail(res, 1001, '接口不存在'));

@@ -71,14 +71,65 @@ router.post('/login', loginLimiter, (req, res, next) => {
 // GET /api/auth/me （JWT 校验）
 // S3：扩展 points_balance（积分余额=流水求和；站内激励非真钱）。仅本端点追加，
 //     login/register 保持 publicUser 原形（客户端存储的用户对象结构不变）
+// v1.0.32：回包装置 meWithPoints 抽出共用（PATCH /me 成功回包与 GET /me 同形状）
+function meWithPoints(uid) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+  if (!user) throw new ApiError(3001);
+  const points = db
+    .prepare('SELECT COALESCE(SUM(delta), 0) AS balance FROM points_ledger WHERE user_id = ?')
+    .get(uid);
+  return { ...publicUser(user), points_balance: points.balance };
+}
+
 router.get('/me', auth, (req, res, next) => {
   try {
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.uid);
-    if (!user) throw new ApiError(3001);
-    const points = db
-      .prepare('SELECT COALESCE(SUM(delta), 0) AS balance FROM points_ledger WHERE user_id = ?')
-      .get(req.user.uid);
-    ok(res, { ...publicUser(user), points_balance: points.balance });
+    ok(res, meWithPoints(req.user.uid));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/auth/me （登录态）{nickname?, avatar?} —— 资料修改（v1.0.32 账号资料）
+// 两者至少给一个，否则 1001；nickname 与注册同规：去首尾空白、非空、≤20 字（提示语一致）；
+// avatar 只接受两种形态：/ 开头站内路径（上传接口落库形态）或 http(s):// 地址，须为字符串、
+// ≤500 字符——不收任意内容；只更新传了的字段，学号/密码/手机等其它字段一律不受理；
+// 成功返回与 GET /me 相同形状（含 points_balance）。
+router.patch('/me', auth, (req, res, next) => {
+  try {
+    const { nickname, avatar } = req.body || {};
+    const hasNickname = nickname !== undefined && nickname !== null;
+    const hasAvatar = avatar !== undefined && avatar !== null;
+    if (!hasNickname && !hasAvatar) throw new ApiError(1001);
+    let nextNickname = null;
+    let nextAvatar = null;
+    if (hasNickname) {
+      nextNickname = String(nickname).trim();
+      if (!nextNickname) throw new ApiError(1001, '昵称不能为空');
+      if (nextNickname.length > 20) throw new ApiError(1001, '昵称不能超过 20 个字符');
+    }
+    if (hasAvatar) {
+      if (typeof avatar !== 'string') throw new ApiError(1001, '头像地址不合法');
+      const value = avatar.trim();
+      if (!value || value.length > 500 || !(/^(https?:\/\/|\/)/.test(value))) {
+        throw new ApiError(1001, '头像地址不合法');
+      }
+      nextAvatar = value;
+    }
+    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(req.user.uid);
+    if (!exists) throw new ApiError(3001);
+    const updates = [];
+    const args = [];
+    if (hasNickname) {
+      updates.push('nickname = ?');
+      args.push(nextNickname);
+    }
+    if (hasAvatar) {
+      updates.push('avatar = ?');
+      args.push(nextAvatar);
+    }
+    args.push(req.user.uid);
+    db.prepare('UPDATE users SET ' + updates.join(', ') + ' WHERE id = ?').run(...args);
+    ok(res, meWithPoints(req.user.uid));
   } catch (err) {
     next(err);
   }

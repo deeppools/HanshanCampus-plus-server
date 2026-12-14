@@ -8,11 +8,13 @@
     "dev": "node --watch src/index.js",
     "db:init": "node src/db/init.js",
     "db:seed": "node src/db/seed.js",
-    "test": "node --test test/auth.validation.test.js test/rate-limit.test.js test/backup.test.js test/posts.mine.test.js",
+    "test": "node --test test/auth.validation.test.js test/auth-profile.test.js test/rate-limit.test.js test/backup.test.js test/posts.mine.test.js test/update-manifest.test.js",
     "test:auth": "node --test test/auth.validation.test.js",
+    "test:profile": "node --test test/auth-profile.test.js",
     "test:rate-limit": "node --test test/rate-limit.test.js",
     "test:backup": "node --test test/backup.test.js",
-    "test:posts-mine": "node --test test/posts.mine.test.js"
+    "test:posts-mine": "node --test test/posts.mine.test.js",
+    "test:update-manifest": "node --test test/update-manifest.test.js"
   },
   "keywords": [],
   "author": "",
